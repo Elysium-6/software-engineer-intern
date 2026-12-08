@@ -4,22 +4,25 @@ Keep the ASGI entry point importable as `app.main:app` from q1_api/.
 Organize application modules within this package. The repository README
 defines fixed paths and names in section 2.
 """
+import json
 import sqlite3
 import uuid
 from typing import Optional
 import csv
 import io
+import httpx
+import time
 
-from fastapi import FastAPI, UploadFile, File, Query, HTTPException
+from fastapi import FastAPI, UploadFile, File, Query, HTTPException, BackgroundTasks
 
 from .models.batch_response import RejectedRow, BatchResponse
 from .models.valid_row import ValidRow
 from .models.review import ReviewRequest
+from .ocr_client import process_single_case_ocr
 
-from q1_api.app import database
+from . import database
 
-app = FastAPI(title="Securities Account Identity Verification")
-
+ONBOARDING_URL = "http://localhost:9200/ingest"
 TRANSITIONS = {
     # --- Initial ---
     "pending": {
@@ -41,6 +44,8 @@ TRANSITIONS = {
         "export": "exported"
     }
 }
+
+app = FastAPI(title="Securities Account Identity Verification")
 
 @app.get("/api/health")
 def health():
@@ -85,11 +90,9 @@ async def batches(file: UploadFile = File(...)):
             rejected_rows.append(RejectedRow(row_number=row_num, reject_reason=reason))
 
     try:
-        print(accepted_rows)
         database.save_batch_to_db(batch_id)
         database.save_cases_to_db(batch_id, accepted_rows)
     except sqlite3.IntegrityError as err:
-        print(err)
         raise HTTPException(status_code=400, detail="One or more case references in this CSV have already been uploaded previously in another batch")
 
     return BatchResponse(batch_id = batch_id, accepted_count = accepted_count, rejected_count = rejected_count, rejected_rows = rejected_rows)
@@ -146,3 +149,79 @@ def reviewCase(id : str, request : ReviewRequest):
         "old_status": current_status,
         "new_status": new_status
     }
+
+@app.post("/api/batches/{id}/process")
+def process_batch(id: str, background_tasks: BackgroundTasks):
+    cases = database.get_pending_cases_for_batch(id)
+    if not cases:
+        raise HTTPException(status_code=400, detail="No pending cases found for this batch")
+
+    # Add to background tasks and return immediately
+    background_tasks.add_task(run_ocr_background_task, cases)
+
+    return {
+        "message": f"Processing started for {len(cases)} cases",
+        "status": "processing"
+    }
+
+def run_ocr_background_task(cases : list):
+    for case in cases:
+        status, result = process_single_case_ocr(case["case_ref"], case["image_ref"])
+
+        if status == "ocr_done":
+            # Save JSON string to DB
+            database.update_case_ocr(case["id"], json.dumps(result), "ocr_done")
+        else:
+            # Save failure reason to DB
+            database.update_case_ocr(case["id"], None, "ocr_failed", failure_reason=result)
+
+
+@app.post("/api/batches/{id}/export")
+def export_batch(id: str):
+    # Fetch only approved cases (naturally excludes previous exports)
+    approved_cases = database.get_cases_by_status(id, "stage2_approved")
+    if not approved_cases:
+        raise HTTPException(status_code=400, detail="No approved cases available for export")
+
+    # Generate CSV in memory
+    csv_buffer = io.StringIO()
+    writer = csv.writer(csv_buffer)
+    # Write headers
+    writer.writerow(["case_ref", "applicant_name", "id_number", "dob", "issue_date", "image_ref"])
+    # Write rows (adjust indices based on your DB schema)
+    for case in approved_cases:
+        writer.writerow([case[2], case[3], case[4], case[5], case[6], case[7]])
+
+    csv_bytes = csv_buffer.getvalue().encode('utf-8')
+
+    export_id = str(uuid.uuid4())
+    idempotency_key = f"export-{id}-{export_id}"
+    file_name = f"EXPORT-{id}-{export_id[:8]}.csv"
+
+    headers = {
+        "Idempotency-Key": idempotency_key,
+        "X-File-Name": file_name,
+        "Content-Type": "text/csv"
+    }
+
+    MAX_RETRIES = 3
+    for attempt in range(MAX_RETRIES):
+        try:
+            with httpx.Client(timeout=5.0) as client:
+                res = client.post(ONBOARDING_URL, content=csv_bytes, headers=headers)
+                receipt = res.json()
+                receipt_id = receipt.get("delivery_id")
+                print(receipt_id)
+                if res.status_code == 200:
+                    case_ids = [c[0] for c in approved_cases]  # index 0 is the UUID
+                    database.mark_cases_exported(case_ids = case_ids, batch_id = id, export_id = export_id, idempotency_key = idempotency_key, receipt_id = receipt_id)
+
+                    return {
+                        "message": "Export successful",
+                        "receipt": receipt
+                    }
+        except httpx.TimeoutException:
+            pass  # Retry with the SAME idempotency key
+        time.sleep(attempt + 1)
+
+    raise HTTPException(status_code=500, detail="Failed to deliver export to onboarding service")

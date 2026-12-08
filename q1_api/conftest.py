@@ -1,4 +1,10 @@
 import os
+import sys
+
+# Force it to look inside app for database and main
+q1_api_dir = os.path.abspath(os.path.dirname(__file__))
+if q1_api_dir not in sys.path:
+    sys.path.insert(0, q1_api_dir)
 
 import pytest
 import sqlite3
@@ -6,18 +12,11 @@ import sqlite3
 from fastapi.testclient import TestClient
 
 from app.main import app
-from q1_api.app import database
+from app import database
 
 @pytest.fixture(autouse=True)
 def test_db(tmp_path, monkeypatch):
     db_file = tmp_path / "test.db"
-
-    # original_connect = sqlite3.connect
-    # def mock_connect(db_path, *args, **kwargs):
-    #     # If the app tries to connect to "app.db", force it to the temp file instead
-    #     if str(db_path) == "app.db":
-    #         return original_connect(str(db_file), *args, **kwargs)
-    #     return original_connect(db_path, *args, **kwargs)
 
     # Override the DB_NAME in database module
     monkeypatch.setattr(database, "DB_NAME", str(db_file))
@@ -44,5 +43,4 @@ def test_db(tmp_path, monkeypatch):
 
 @pytest.fixture
 def client():
-    """Provides the TestClient."""
     return TestClient(app)

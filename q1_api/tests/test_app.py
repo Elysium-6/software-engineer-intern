@@ -8,7 +8,7 @@ Required by Q1.3:
 import io
 import uuid
 import sqlite3
-from q1_api.app import database
+from app import database
 
 def test_invalid_csv_import(client):
     """Q1.3 Requirement 1: Import of invalid CSV rows (counts and reasons)"""

@@ -32,8 +32,28 @@ def init_db():
     )
     """)
 
+    cursor.execute("PRAGMA table_info(cases)")
+    columns = [info[1] for info in cursor.fetchall()]
+
+    if "ocr_data" not in columns:
+        cursor.execute("ALTER TABLE cases ADD COLUMN ocr_data TEXT")
+    if "failure_reason" not in columns:
+        cursor.execute("ALTER TABLE cases ADD COLUMN failure_reason TEXT")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS exports (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT,
+        idempotency_key TEXT UNIQUE,
+        status TEXT,
+        receipt_id TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+
     conn.commit()
     conn.close()
+
 
 def save_batch_to_db(batch_id: str):
     conn = sqlite3.connect(DB_NAME)
@@ -115,7 +135,6 @@ def get_batch_cases(batch_id : str, status : Optional[str] = None, page : int = 
 
     return cases, batch_exists
 
-
 def get_case_by_id(case_id: str):
     conn = sqlite3.connect(DB_NAME)
     conn.row_factory = sqlite3.Row
@@ -127,11 +146,54 @@ def get_case_by_id(case_id: str):
 
     return dict(row) if row else None
 
-
 def update_case_status(case_id: str, new_status: str):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("UPDATE cases SET status = ? WHERE id = ?", (new_status, case_id))
+    conn.commit()
+    conn.close()
+
+def update_case_ocr(case_id: str, ocr_data: str, status: str, failure_reason: str = None):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("""
+        UPDATE cases 
+        SET ocr_data = ?, status = ?, failure_reason = ? 
+        WHERE id = ?
+    """, (ocr_data, status, failure_reason, case_id))
+    conn.commit()
+    conn.close()
+
+def get_pending_cases_for_batch(batch_id: str):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, case_ref, image_ref FROM cases WHERE batch_id = ? AND status = 'pending'", (batch_id,))
+    rows = cursor.fetchall()
+    conn.close()
+    return [{"id": r[0], "case_ref": r[1], "image_ref": r[2]} for r in rows]
+
+def get_cases_by_status(batch_id: str, status: str):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM cases WHERE batch_id = ? AND status = ?", (batch_id, status))
+    rows = cursor.fetchall()
+    conn.close()
+    return rows
+
+def mark_cases_exported(case_ids: list, batch_id: str, export_id: str, idempotency_key: str, receipt_id: str):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    # Mark cases as exported
+    for case_id in case_ids:
+        cursor.execute("UPDATE cases SET status = 'exported' WHERE id = ?", (case_id,))
+
+    # Record the export
+    cursor.execute("""
+        INSERT INTO exports (id, batch_id, idempotency_key, status, receipt_id) 
+        VALUES (?, ?, ?, 'delivered', ?)
+    """, (export_id, batch_id, idempotency_key, receipt_id))
+
     conn.commit()
     conn.close()
 
