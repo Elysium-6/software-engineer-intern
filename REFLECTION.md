@@ -4,12 +4,12 @@ Complete each section before submission. Replace bracketed prompts with decision
 
 ## 1. Design decisions
 
-| Decision | Rationale |
-|---|---|
-| Database | [Name the database and explain the choice.] |
-| Background OCR processing | [Describe how work is scheduled and how interrupted cases are processed again. Explain the approach.] |
-| Review state machine | [Identify the module that owns transition rules and explain the organization.] |
-| Delivery idempotency key | [Identify the source of the key. Explain why retries reuse it and different exports receive different keys.] |
+| Decision | Rationale                                                                                                                                                                                            |
+|---|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Database | I chose SQLite 3 for the database in this implementation primarily for the quick setup time. I wanted to get a database up and running as soon as possible so I could implement the rest of the API. |
+| Background OCR processing | [Describe how work is scheduled and how interrupted cases are processed again. Explain the approach.]                                                                                                |
+| Review state machine | [Identify the module that owns transition rules and explain the organization.]                                                                                                                       |
+| Delivery idempotency key | [Identify the source of the key. Explain why retries reuse it and different exports receive different keys.]                                                                                         |
 
 ## 2. Mock observations and retry configuration
 
