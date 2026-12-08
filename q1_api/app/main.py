@@ -12,6 +12,7 @@ import csv
 import io
 import httpx
 import time
+import os
 
 from fastapi import FastAPI, UploadFile, File, Query, HTTPException, BackgroundTasks
 
@@ -22,7 +23,7 @@ from .ocr_client import process_single_case_ocr
 
 from . import database
 
-ONBOARDING_URL = "http://localhost:9200/ingest"
+ONBOARDING_URL = os.getenv("ONBOARDING_URL", "http://localhost:9200/ingest")
 TRANSITIONS = {
     # --- Initial ---
     "pending": {
@@ -50,6 +51,17 @@ app = FastAPI(title="Securities Account Identity Verification")
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+@app.get("/api/ready")
+def ready_check():
+    try:
+        conn = sqlite3.connect(database.DB_NAME)
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1")
+        conn.close()
+        return {"status": "ready", "database": "connected"}
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Database not reachable: {str(e)}")
 
 # UploadFile was used because it is environment agnostic and prevents things like path injection, also easier for development and testing through SwaggerUI
 @app.post("/api/batches")

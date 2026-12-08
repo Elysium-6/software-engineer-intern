@@ -3,7 +3,7 @@ import sqlite3
 import uuid
 from typing import List, Optional
 
-DB_NAME = "app.db"
+DB_NAME = os.getenv("DATABASE_PATH", "app.db")
 
 def init_db():
     conn = sqlite3.connect(DB_NAME)

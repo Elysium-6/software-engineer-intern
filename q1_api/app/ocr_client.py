@@ -1,8 +1,9 @@
 import httpx
 import time
 import json
+import os
 
-OCR_URL = "http://localhost:9100/ocr/parse"
+OCR_URL = os.getenv("OCR_URL", "http://localhost:9100/ocr/parse")
 TIMEOUT_SECONDS = 5.0
 MAX_RETRIES = 3
 
